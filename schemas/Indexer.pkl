@@ -1,0 +1,8 @@
+abstract module Indexer
+
+id: String(matches(Regex("^[a-z0-9][a-z0-9-]{0,63}$")))
+name: String(!isEmpty, length <= 100)
+kind: "newznab" | "torznab"
+endpoint: String(startsWith("https://"))? = null
+poll_interval_secs: Int(isBetween(1, 86400)) = 900
+version: String(!isEmpty) = "1.0.0"

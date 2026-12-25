@@ -1,0 +1,11 @@
+import "templates/Newznab.pkl"
+import "templates/Torznab.pkl"
+import "providers/NZBGeek.pkl"
+
+schema = 1
+revision = 1
+indexers = new Listing {
+  NZBGeek
+  Newznab
+  Torznab
+}

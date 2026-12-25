@@ -1,0 +1,116 @@
+name: Publish signed indexer catalog
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    paths:
+      - "schemas/**"
+      - "templates/**"
+      - "providers/**"
+      - "tests/**"
+      - "catalog.pkl"
+      - "justfile"
+      - ".github/workflows/publish.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Pkl
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/apple/pkl/releases/download/0.32.1/pkl-linux-amd64 -o "$RUNNER_TEMP/pkl"
+          chmod +x "$RUNNER_TEMP/pkl"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Run Pkl tests
+        run: pkl test tests/catalog.pkl
+      - name: Checkout Annatarr
+        uses: actions/checkout@v4
+        with:
+          repository: A-R-R-Tolkien/Annatarr
+          path: .annatarr
+          persist-credentials: false
+      - name: Validate catalog against Rust schema
+        run: |
+          set -euo pipefail
+          pkl eval -f json catalog.pkl | cargo run --manifest-path .annatarr/Cargo.toml --locked -p annatarr-registry --bin indexer-catalog -- embed "$RUNNER_TEMP/catalog.cbor.zst"
+
+  publish:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    concurrency: indexer-repository
+    runs-on: ubuntu-latest
+    environment: indexer-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout Annatarr
+        uses: actions/checkout@v4
+        with:
+          repository: A-R-R-Tolkien/Annatarr
+          path: .annatarr
+          persist-credentials: false
+      - name: Install Pkl
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/apple/pkl/releases/download/0.32.1/pkl-linux-amd64 -o "$RUNNER_TEMP/pkl"
+          chmod +x "$RUNNER_TEMP/pkl"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Build indexer-catalog CLI
+        run: cargo build --manifest-path .annatarr/Cargo.toml --locked -p annatarr-registry --bin indexer-catalog
+      - name: Fetch existing indexer-updates catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/registry"
+          git init -b indexer-updates "$dest"
+          cd "$dest"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          if [[ -n "$(git ls-remote --heads origin refs/heads/indexer-updates)" ]]; then
+            git fetch --depth=1 origin indexer-updates
+            git checkout -B indexer-updates FETCH_HEAD
+          fi
+      - name: Sign indexer catalog
+        env:
+          ANNATARR_INDEXER_SIGNING_KEY: ${{ secrets.ANNATARR_INDEXER_SIGNING_KEY }}
+          ANNATARR_INDEXER_PUBLIC_KEY: ${{ vars.ANNATARR_INDEXER_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          seed_file="$(mktemp "$RUNNER_TEMP/indexers.XXXXXX.ed25519-seed")"
+          trap 'rm -f "$seed_file"' EXIT
+          chmod 600 "$seed_file"
+          printf '%s' "$ANNATARR_INDEXER_SIGNING_KEY" > "$seed_file"
+          derived_key="$(pkl eval -f json catalog.pkl | .annatarr/target/debug/indexer-catalog sign "$RUNNER_TEMP/registry/catalog.indexers.signed" "$seed_file")"
+          if [[ -n "${ANNATARR_INDEXER_PUBLIC_KEY:-}" && "$derived_key" != "$ANNATARR_INDEXER_PUBLIC_KEY" ]]; then
+            echo "Derived public key does not match ANNATARR_INDEXER_PUBLIC_KEY" >&2
+            exit 1
+          fi
+      - name: Publish only static files on indexer-updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/registry"
+          cd "$dest"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git add catalog.indexers.signed
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Publish signed indexer catalog for $GITHUB_SHA"
+          git push origin HEAD:refs/heads/indexer-updates

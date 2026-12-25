@@ -1,0 +1,5 @@
+amends "../templates/Newznab.pkl"
+
+id = "nzbgeek"
+name = "NZBGeek"
+endpoint = "https://api.nzbgeek.info/api"

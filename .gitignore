@@ -1,0 +1,4 @@
+dist/
+*.signed
+*.ed25519-seed
+*.pub

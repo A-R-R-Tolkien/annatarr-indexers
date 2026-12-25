@@ -1,0 +1,6 @@
+open module Torznab
+extends "../schemas/Indexer.pkl"
+
+id = "torznab"
+name = "Torznab"
+kind = "torznab"

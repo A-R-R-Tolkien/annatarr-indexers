@@ -1,0 +1,43 @@
+amends "pkl:test"
+
+import "../catalog.pkl"
+
+local reservedIds = Set("rss", "sabnzbd", "qbittorrent")
+local byId = new Mapping {
+  for (p in catalog.indexers) {
+    [p.id] = p
+  }
+}
+
+facts {
+  ["schema is 1"] {
+    catalog.schema == 1
+  }
+  ["revision is positive"] {
+    catalog.revision >= 1
+  }
+  ["catalog is non-empty"] {
+    !catalog.indexers.isEmpty
+  }
+  ["indexer IDs are unique"] {
+    catalog.indexers.isDistinctBy((p) -> p.id)
+  }
+  ["indexer IDs are not reserved"] {
+    catalog.indexers.every((p) -> !reservedIds.contains(p.id))
+  }
+  ["nzbgeek preset matches expected definition"] {
+    byId.containsKey("nzbgeek")
+    byId["nzbgeek"].kind == "newznab"
+    byId["nzbgeek"].endpoint == "https://api.nzbgeek.info/api"
+  }
+  ["newznab template matches expected definition"] {
+    byId.containsKey("newznab")
+    byId["newznab"].kind == "newznab"
+    byId["newznab"].endpoint == null
+  }
+  ["torznab template matches expected definition"] {
+    byId.containsKey("torznab")
+    byId["torznab"].kind == "torznab"
+    byId["torznab"].endpoint == null
+  }
+}

@@ -1,0 +1,6 @@
+open module Newznab
+extends "../schemas/Indexer.pkl"
+
+id = "newznab"
+name = "Newznab"
+kind = "newznab"
